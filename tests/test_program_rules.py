@@ -4,7 +4,14 @@ import aiohttp
 import pytest
 
 from home_disconnect import Appliance
-from home_disconnect.entities import AccessError, Entities, Execution, Option, Program
+from home_disconnect.entities import (
+    AccessError,
+    Entities,
+    Execution,
+    NoProgramSelectedError,
+    Option,
+    Program,
+)
 from home_disconnect.messages import Message
 from home_disconnect.profile import parse_profile
 
@@ -288,7 +295,7 @@ async def test_start_program_needs_a_program(
     client_session: aiohttp.ClientSession, recorder: Recorder
 ) -> None:
     appliance = make_appliance(client_session, recorder)
-    with pytest.raises(AccessError, match="No program is selected"):
+    with pytest.raises(NoProgramSelectedError, match="No program is selected"):
         await appliance.start_program()
     await appliance.start_program(program(appliance.entities, CLEAN))
     assert recorder.sent == [("/ro/activeProgram", [{"program": CLEAN, "options": []}])]
