@@ -13,6 +13,7 @@ from home_disconnect.entities import (
     DelayTooLongError,
     Entities,
     InvalidValueError,
+    NoProgramSelectedError,
     ProgramDurationUnknownError,
     RemoteStartNotAllowedError,
 )
@@ -227,8 +228,22 @@ async def test_set_finish_in_fallback_needs_a_program(
     appliance: Appliance, recorder: Recorder
 ) -> None:
     recorder.refuse = lambda _: 501
-    with pytest.raises(AccessError, match="No program is selected"):
+    with pytest.raises(NoProgramSelectedError, match="No program is selected"):
         await appliance.set_finish_in(7200)
+
+
+async def test_set_finish_in_fallback_needs_an_active_program(recorder: Recorder) -> None:
+    """A selected program without an ActiveProgram entity isn't reported as none selected."""
+    active = '  <activeProgram access="read" uid="0100"/>\n'
+    assert active in DESCRIPTION
+    recorder.refuse = lambda _: 501
+    async with aiohttp.ClientSession() as client_session:
+        test_appliance = make_appliance(client_session, recorder, DESCRIPTION.replace(active, ""))
+        test_appliance.entities.apply([{"uid": SELECTED, "value": COTTON}])
+        assert test_appliance.selected_program is not None
+        with pytest.raises(AccessError, match="no ActiveProgram") as err:
+            await test_appliance.set_finish_in(7200)
+    assert not isinstance(err.value, NoProgramSelectedError)
 
 
 START_WITH_FINISH_IN = (

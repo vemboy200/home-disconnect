@@ -22,6 +22,7 @@ from .entities import (
     Entities,
     Execution,
     InvalidValueError,
+    NoProgramSelectedError,
     ProgramDurationUnknownError,
     RemoteStartNotAllowedError,
 )
@@ -228,12 +229,13 @@ class Appliance:
         needed and the duration isn't known.
 
         Raises `RemoteStartNotAllowedError` when the appliance reports that remote start is off,
-        instead of sending a start it would reject.
+        instead of sending a start it would reject, and `NoProgramSelectedError` when no
+        `program` is given and none is selected.
         """
         program = program or self.selected_program
         if program is None:
             msg = "No program is selected"
-            raise AccessError(msg)
+            raise NoProgramSelectedError(msg)
         remote_start = self.entities.get(StatusKey.BSH_COMMON_REMOTE_CONTROL_START_ALLOWED)
         if remote_start is not None and remote_start.value is False:
             msg = "Remote start is turned off on the appliance"
@@ -425,6 +427,9 @@ class Appliance:
         start (a Siemens WM16XKH2EU washer, fork issue #146). As a last resort, when no window
         opens or the combined write is refused with 541, this starts the selected program
         with the finish time, so on those appliances the program starts (delayed).
+
+        The fallback raises `NoProgramSelectedError` when no program is selected, and an
+        `AccessError` when the appliance has no `ActiveProgram` to write the finish time with.
         """
         finish_in = self._entity_for(OptionKey.BSH_COMMON_FINISH_IN_RELATIVE)
         try:
@@ -434,10 +439,13 @@ class Appliance:
                 raise
         else:
             return
-        root = self.entities.active_program
         program = self.selected_program
-        if root is None or program is None:
+        if program is None:
             msg = "No program is selected"
+            raise NoProgramSelectedError(msg) from None
+        root = self.entities.active_program
+        if root is None:
+            msg = "The appliance has no ActiveProgram to set the finish time with"
             raise AccessError(msg) from None
         try:
             async with asyncio.timeout(ACTIVE_PROGRAM_WINDOW):

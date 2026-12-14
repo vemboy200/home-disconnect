@@ -57,6 +57,10 @@ class AccessError(HomeDisconnectError):
     """The entity can't be written in its current access state."""
 
 
+class NoProgramSelectedError(AccessError):
+    """The call needs a selected program, and the appliance has none selected."""
+
+
 class RemoteStartNotAllowedError(AccessError):
     """The appliance doesn't allow starting a program remotely right now.
 

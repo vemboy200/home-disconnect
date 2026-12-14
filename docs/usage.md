@@ -246,6 +246,7 @@ Everything the library raises is a `HomeDisconnectError`:
 | `ConnectionClosedError` | The connection dropped (has the close `code`) |
 | `ResponseError` | The appliance answered a request with an error `code` |
 | `AccessError` | A write isn't possible right now (read-only, unavailable, locked, missing feature) |
+| `NoProgramSelectedError` | An `AccessError`: `start_program()` without a program, or `set_finish_in()` needing its fallback, while the appliance has no program selected |
 | `RemoteStartNotAllowedError` | An `AccessError`: `start_program()` was called while the appliance reports remote start as off (`BSH.Common.Status.RemoteControlStartAllowed`). It has to be turned on at the appliance first |
 | `InvalidValueError` | A value the entity doesn't accept (also a `ValueError`) |
 | `DelayTooLongError` | An `InvalidValueError`: a `start_program(delay=...)` would end later than the appliance allows; `.maximum` is the limit in seconds |
