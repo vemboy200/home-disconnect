@@ -705,7 +705,9 @@ class Appliance:
                     self.info.get("vib"),
                     reason,
                 )
-                await self.session.drop()
+                # Not straight back in 5 s: a sleeping appliance can accept connections for hours
+                # without answering.
+                await self.session.drop(backoff=True)
                 return
         await self._set_state(state)
 
