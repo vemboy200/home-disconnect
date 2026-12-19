@@ -102,7 +102,7 @@ class Session:
 
         Reconnect attempts back off from 5 seconds up to `reconnect_max_delay`. Lower it for
         appliances that turn their Wi-Fi off between uses, so they're picked up soon after they
-        come back.
+        come back. After `drop(backoff=True)` the wait can go past it, see `drop()`.
 
         `heartbeat` is the WebSocket ping interval in seconds, see `Transport`. `name` labels this
         appliance in the debug log, as in `Transport`.
@@ -221,7 +221,9 @@ class Session:
         With `backoff=True` the backoff isn't started over: the first wait is double the one
         before the attempt that opened this connection, as if that attempt had failed. For a
         connection that opened but was unusable straight away, so an appliance that keeps
-        doing that is retried less and less often instead of every few seconds.
+        doing that is retried less and less often instead of every few seconds. This wait goes
+        up to `RECONNECT_MAX_DELAY` (5 minutes) even when `reconnect_max_delay` is lower, since
+        the appliance was reachable; `retry_now()` still cuts it short.
         """
         self._resume_delay = self._last_delay if backoff else None
         await self._transport.close()
@@ -363,7 +365,10 @@ class Session:
     async def _reconnect_loop(self, *, wait_first: bool = True) -> None:
         delay: float = min(RECONNECT_INITIAL_DELAY, self._reconnect_max_delay)
         if self._resume_delay is not None:
-            delay = min(max(self._resume_delay * 2, delay), self._reconnect_max_delay)
+            # The appliance answered, so it isn't one that turned its Wi-Fi off: a low
+            # reconnect_max_delay meant for those doesn't cap this.
+            cap = max(RECONNECT_MAX_DELAY, self._reconnect_max_delay)
+            delay = min(max(self._resume_delay * 2, delay), cap)
         self._resume_delay = None
         while not self._closing:
             if wait_first and await self._wait_to_retry(delay):

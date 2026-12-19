@@ -387,12 +387,15 @@ async def test_drop_with_backoff_keeps_backing_off(
         await session.close()
 
 
-async def test_drop_with_backoff_respects_reconnect_max_delay(
+async def test_drop_with_backoff_goes_past_a_low_reconnect_max_delay(
     client_session: aiohttp.ClientSession,
     appliance: FakeAppliance,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # A low reconnect_max_delay is for appliances that turn their Wi-Fi off. One that accepts
+    # connections but can't use them backs off up to RECONNECT_MAX_DELAY instead.
     monkeypatch.setattr(session_module, "RECONNECT_INITIAL_DELAY", 0.05)
+    monkeypatch.setattr(session_module, "RECONNECT_MAX_DELAY", 0.3)
     delays: list[float] = []
     connected = asyncio.Event()
 
@@ -411,11 +414,11 @@ async def test_drop_with_backoff_respects_reconnect_max_delay(
     monkeypatch.setattr(session, "_wait_to_retry", recording_wait)
     await session.connect()
     try:
-        for _ in range(4):
+        for backoff in (True, True, True, True, True, False):
             connected.clear()
-            await session.drop(backoff=True)
+            await session.drop(backoff=backoff)
             await asyncio.wait_for(connected.wait(), 5)
-        assert delays == [0.05, 0.1, 0.15, 0.15]
+        assert delays == [0.05, 0.1, 0.2, 0.3, 0.3, 0.05]
     finally:
         await session.close()
 
