@@ -354,6 +354,72 @@ async def test_drop_reconnects(
         await session.close()
 
 
+async def test_drop_with_backoff_keeps_backing_off(
+    client_session: aiohttp.ClientSession,
+    appliance: FakeAppliance,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An appliance that keeps accepting connections it then can't use is retried less and
+    # less often; a plain drop starts the backoff over.
+    monkeypatch.setattr(session_module, "RECONNECT_INITIAL_DELAY", 0.05)
+    delays: list[float] = []
+    connected = asyncio.Event()
+
+    async def recording_wait(delay: float) -> bool:
+        delays.append(delay)
+        await asyncio.sleep(0)
+        return False
+
+    async def on_state(state: ConnectionState) -> None:
+        if state is ConnectionState.CONNECTED:
+            connected.set()
+
+    session = make_session(client_session, appliance, on_state_change=on_state)
+    monkeypatch.setattr(session, "_wait_to_retry", recording_wait)
+    await session.connect()
+    try:
+        for backoff in (True, True, True, False, True):
+            connected.clear()
+            await session.drop(backoff=backoff)
+            await asyncio.wait_for(connected.wait(), 5)
+        assert delays == [0.05, 0.1, 0.2, 0.05, 0.1]
+    finally:
+        await session.close()
+
+
+async def test_drop_with_backoff_respects_reconnect_max_delay(
+    client_session: aiohttp.ClientSession,
+    appliance: FakeAppliance,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(session_module, "RECONNECT_INITIAL_DELAY", 0.05)
+    delays: list[float] = []
+    connected = asyncio.Event()
+
+    async def recording_wait(delay: float) -> bool:
+        delays.append(delay)
+        await asyncio.sleep(0)
+        return False
+
+    async def on_state(state: ConnectionState) -> None:
+        if state is ConnectionState.CONNECTED:
+            connected.set()
+
+    session = make_session(
+        client_session, appliance, on_state_change=on_state, reconnect_max_delay=0.15
+    )
+    monkeypatch.setattr(session, "_wait_to_retry", recording_wait)
+    await session.connect()
+    try:
+        for _ in range(4):
+            connected.clear()
+            await session.drop(backoff=True)
+            await asyncio.wait_for(connected.wait(), 5)
+        assert delays == [0.05, 0.1, 0.15, 0.15]
+    finally:
+        await session.close()
+
+
 async def test_handshake_for_older_appliances(client_session: aiohttp.ClientSession) -> None:
     # ci and ei version 1, initialValues version 1, no ni.
     fake = FakeAppliance(services={"ro": 1, "ei": 1, "ci": 1}, initial_version=1)

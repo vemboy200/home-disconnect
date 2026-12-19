@@ -122,6 +122,10 @@ class Session:
         self._receive_task: asyncio.Task[None] | None = None
         self._reconnect_task: asyncio.Task[None] | None = None
         self._retry_now = asyncio.Event()
+        # The wait before the last attempt that opened, and the wait to double after an unusable
+        # connection, so an appliance that connects but won't answer isn't retried every 5 s.
+        self._last_delay: float | None = None
+        self._resume_delay: float | None = None
         self._closing = False
         self.state = ConnectionState.DISCONNECTED
         self.service_versions: dict[str, int] = {}
@@ -151,6 +155,7 @@ class Session:
             msg = f"Session is already {self.state}"
             raise AlreadyConnectedError(msg)
         self._closing = False
+        self._last_delay = None
         await self._set_state(ConnectionState.CONNECTING)
         try:
             await self._open()
@@ -179,6 +184,7 @@ class Session:
             msg = "start() keeps reconnecting, so it needs reconnect=True"
             raise HomeDisconnectError(msg)
         self._closing = False
+        self._last_delay = None
         await self._set_state(ConnectionState.CONNECTING)
         self._reconnect_task = asyncio.create_task(self._reconnect_loop(wait_first=False))
 
@@ -206,12 +212,18 @@ class Session:
         if self.state is ConnectionState.RECONNECTING:
             self._retry_now.set()
 
-    async def drop(self) -> None:
+    async def drop(self, *, backoff: bool = False) -> None:
         """Close the current connection without stopping.
 
         With `reconnect=True` the session reconnects with backoff, as after any other drop.
         Used when a connection is up but unusable, e.g. the appliance won't answer.
+
+        With `backoff=True` the backoff isn't started over: the first wait is double the one
+        before the attempt that opened this connection, as if that attempt had failed. For a
+        connection that opened but was unusable straight away, so an appliance that keeps
+        doing that is retried less and less often instead of every few seconds.
         """
+        self._resume_delay = self._last_delay if backoff else None
         await self._transport.close()
 
     async def request(self, message: Message) -> Message:
@@ -350,6 +362,9 @@ class Session:
 
     async def _reconnect_loop(self, *, wait_first: bool = True) -> None:
         delay: float = min(RECONNECT_INITIAL_DELAY, self._reconnect_max_delay)
+        if self._resume_delay is not None:
+            delay = min(max(self._resume_delay * 2, delay), self._reconnect_max_delay)
+        self._resume_delay = None
         while not self._closing:
             if wait_first and await self._wait_to_retry(delay):
                 delay = min(RECONNECT_INITIAL_DELAY, self._reconnect_max_delay)
@@ -367,6 +382,7 @@ class Session:
                 continue
             # A retry_now() during the successful attempt mustn't cut the next drop's first wait.
             self._retry_now.clear()
+            self._last_delay = delay
             await self._set_state(ConnectionState.CONNECTED)
             return
 
