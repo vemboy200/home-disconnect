@@ -249,6 +249,35 @@ async def test_failed_refresh_after_reconnect_retries_instead_of_showing_stale_s
         await appliance.close()
 
 
+async def test_failed_refresh_after_reconnect_backs_off(
+    client_session: aiohttp.ClientSession,
+    fake: FakeAppliance,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A sleeping appliance can accept connections without answering; it mustn't be hit every 5 s.
+    monkeypatch.setattr(session_module, "RECONNECT_INITIAL_DELAY", 0.05)
+    delays: list[float] = []
+    enough = asyncio.Event()
+
+    async def recording_wait(delay: float) -> bool:
+        delays.append(delay)
+        if len(delays) == 3:  # noqa: PLR2004
+            enough.set()
+        await asyncio.sleep(0)
+        return False
+
+    appliance = make_appliance(client_session, fake)
+    await appliance.connect()
+    monkeypatch.setattr(appliance.session, "_wait_to_retry", recording_wait)
+    try:
+        fake.responses["/ro/allMandatoryValues"] = {"code": 503}
+        await fake.drop()
+        await asyncio.wait_for(enough.wait(), 5)
+        assert delays[:3] == [0.05, 0.1, 0.2]
+    finally:
+        await appliance.close()
+
+
 async def test_failed_first_read_fails_connect(
     client_session: aiohttp.ClientSession, fake: FakeAppliance
 ) -> None:

@@ -50,6 +50,9 @@ AES_PORT = 80
 # link: 20 s dropped them dozens of times a day and 40 s still dropped them a few times a day.
 # 60 s leaves a 30 s window for the pong and still notices a dead link within 90 s.
 DEFAULT_HEARTBEAT = 60.0
+# How long close() waits for the appliance to answer our close frame. aiohttp waits 10 s, but a
+# sleeping appliance that accepted the connection never answers, and an awake one does at once.
+CLOSE_TIMEOUT = 2.0
 
 
 def _reason(err: BaseException) -> str:
@@ -184,7 +187,10 @@ class Transport:
             self._codec.reset()
         try:
             self._websocket = await self._session.ws_connect(
-                self.url, ssl=self._ssl, heartbeat=self._heartbeat
+                self.url,
+                ssl=self._ssl,
+                heartbeat=self._heartbeat,
+                timeout=aiohttp.ClientWSTimeout(ws_close=CLOSE_TIMEOUT),
             )
         except (aiohttp.ClientError, OSError, TimeoutError) as err:
             if self._rejected_psk(err):

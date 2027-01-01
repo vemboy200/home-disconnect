@@ -12,6 +12,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
+from home_disconnect import transport as transport_module
 from home_disconnect.crypto import AesCodec
 from home_disconnect.errors import (
     AuthenticationError,
@@ -239,6 +240,37 @@ async def test_close_leaves_the_session_open(session: aiohttp.ClientSession) -> 
         assert not session.closed
     finally:
         await server.close()
+
+
+async def test_close_does_not_wait_long_for_a_sleeping_appliance(
+    session: aiohttp.ClientSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A sleeping appliance never answers our close frame; aiohttp would wait 10 s for it.
+    monkeypatch.setattr(transport_module, "CLOSE_TIMEOUT", 0.2)
+    silent = asyncio.Event()
+
+    async def appliance(_websocket: web.WebSocketResponse) -> None:
+        await silent.wait()
+
+    server = await start_server(appliance)
+    try:
+        transport = Transport(session, "127.0.0.1", PSK64, IV64, port=server.port)
+        await transport.connect()
+        # As in Session, a receive is pending while the connection is closed.
+        receiving = asyncio.create_task(transport.receive())
+        await asyncio.sleep(0.05)
+        started = asyncio.get_running_loop().time()
+        await transport.close()
+        assert asyncio.get_running_loop().time() - started < 2  # noqa: PLR2004
+        with pytest.raises(ConnectionClosedError):
+            await receiving
+    finally:
+        silent.set()
+        await server.close()
+
+
+def test_close_timeout_leaves_a_healthy_appliance_time_to_answer() -> None:
+    assert transport_module.CLOSE_TIMEOUT == 2  # noqa: PLR2004
 
 
 async def test_unreachable_tls_is_not_an_authentication_error(
